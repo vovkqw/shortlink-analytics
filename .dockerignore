@@ -1,0 +1,11 @@
+.git
+.env
+bin
+coverage.out
+*.out
+*.md
+docs
+deploy
+bench
+scripts
+attachment.txt

@@ -1,0 +1,16 @@
+title = "ShortLink Analytics secret scanning"
+
+[extend]
+useDefault = true
+
+# Only public development defaults and deterministic test fixtures are excluded.
+# Do not add broad path allowlists: real credentials must remain visible.
+[allowlist]
+description = "Public development placeholders and test-only values"
+paths = [
+    '''(^|/)\.env\.example$''',
+]
+regexes = [
+    # Deterministic IP_HASH_KEY used by unit, integration and e2e tests.
+    '''0123456789abcdef0123456789abcdef''',
+]

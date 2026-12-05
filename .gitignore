@@ -1,0 +1,7 @@
+.env
+bin/
+vendor/
+coverage.out
+*.test
+bench/k6.json
+scripts/k6/codes.txt
