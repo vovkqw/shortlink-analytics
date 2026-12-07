@@ -1,0 +1,47 @@
+groups:
+  - name: shortlink-analytics
+    rules:
+      - alert: HighRedirectLatency
+        expr: histogram_quantile(0.99, sum by (le) (rate(http_request_duration_seconds_bucket{route="/r/{code}"}[5m]))) > 0.1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High redirect p99 latency"
+          description: "Redirect p99 latency is above 100 ms for 5 minutes."
+
+      - alert: ClickDrops
+        expr: sum(rate(clicks_produced_dropped_total[5m])) > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Click events are being dropped"
+          description: "The producer is dropping click events; analytics data loss is possible."
+
+      - alert: ConsumerLag
+        expr: sum(kafka_consumergroup_lag{consumergroup="shortlink-analytics"}) > 10000
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Kafka consumer lag is high"
+          description: "The shortlink-analytics consumer group lag exceeds 10000 messages for 5 minutes."
+
+      - alert: ClickHouseErrors
+        expr: rate(ch_insert_errors_total[5m]) > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "ClickHouse insert errors"
+          description: "The consumer is seeing ClickHouse insert errors."
+
+      - alert: ReadinessDown
+        expr: up{job="api"} == 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "API is down"
+          description: "Prometheus cannot scrape the api job; the API readiness target is down."
