@@ -1,0 +1,118 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.4'
+          cache: true
+          cache-dependency-path: go.sum
+      - name: golangci-lint
+        uses: golangci/golangci-lint-action@v8
+        with:
+          version: v2.15.0
+          args: --timeout=5m
+
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.4'
+          cache: true
+          cache-dependency-path: go.sum
+      - name: Run tests with race detector and coverage
+        run: go test -race -coverprofile=coverage.out -covermode=atomic ./...
+      - name: Upload coverage
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage
+          path: coverage.out
+          if-no-files-found: error
+          retention-days: 7
+
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.4'
+          cache: true
+          cache-dependency-path: go.sum
+      - name: Go build
+        run: go build ./...
+      - name: Docker build API
+        run: docker build --target api -t shortlink-api:ci .
+      - name: Docker build consumer
+        run: docker build --target consumer -t shortlink-consumer:ci .
+
+  integration:
+    name: Integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      # Ephemeral GitHub runner: explicit container termination is used in TestMain.
+      TESTCONTAINERS_RYUK_DISABLED: "true"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.4'
+          cache: true
+          cache-dependency-path: go.sum
+      - name: Run integration tests with testcontainers
+        run: go test -tags=integration -race -timeout 15m -p 1 ./...
+      - name: Check for leftover testcontainers
+        if: always()
+        run: |
+          sleep 15
+          leftovers=$(docker ps -a --filter 'label=org.testcontainers=true' --format '{{.Names}}')
+          if [ -n "$leftovers" ]; then
+            echo "leftover testcontainers detected: $leftovers" >&2
+            exit 1
+          fi
+
+  e2e:
+    name: E2E
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs: [integration]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start compose stack
+        run: |
+          cp .env.example .env
+          docker compose --env-file .env -f deploy/docker-compose.yml up -d --wait --wait-timeout 180 postgres redis kafka clickhouse
+          ./deploy/kafka-init.sh
+          docker compose --env-file .env -f deploy/docker-compose.yml up -d --build --wait --wait-timeout 180 api consumer
+      - name: Run e2e smoke
+        run: make e2e
+      - name: Dump compose logs on failure
+        if: failure()
+        run: docker compose --env-file .env -f deploy/docker-compose.yml logs --tail=200
+      - name: Stop compose stack
+        if: always()
+        run: docker compose --env-file .env -f deploy/docker-compose.yml down -v
