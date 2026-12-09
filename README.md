@@ -5,7 +5,6 @@ PostgreSQL, Redis, Kafka и ClickHouse в одном Docker Compose-стеке.
 
 [![CI](https://github.com/vovkqw/shortlink-analytics/actions/workflows/ci.yml/badge.svg)](https://github.com/vovkqw/shortlink-analytics/actions/workflows/ci.yml)
 [![Go](https://img.shields.io/badge/Go-1.27.4-00ADD8?logo=go&logoColor=white)](https://go.dev/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 ![Демо: создание ссылки, редирект и статистика](docs/img/demo.gif)
 
@@ -144,7 +143,3 @@ Unit-тесты покрывают HTTP, кэш, producer, consumer и стат�
 ## Документация
 
 API, данные, pipeline, отказы и NFR — в [`docs/SPEC.md`](docs/SPEC.md); ключевые компромиссы — в [`docs/DECISIONS.md`](docs/DECISIONS.md).
-
-## Лицензия
-
-[MIT](LICENSE).
