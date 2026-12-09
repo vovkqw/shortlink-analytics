@@ -9,8 +9,6 @@ PostgreSQL, Redis, Kafka и ClickHouse в одном Docker Compose-стеке.
 ![Демо: создание ссылки, редирект и статистика](docs/img/demo.gif)
 
 
-## Что внутри
-
 - **Быстрый редирект:** Redis cache-aside, `singleflight` и PostgreSQL как
   источник истины.
 - **Асинхронная аналитика:** producer → Kafka → consumer → ClickHouse;
