@@ -1,0 +1,40 @@
+ShortLink Analytics — local load test
+
+Date: 2026-12-09
+Code commit: c3adc03
+Go: 1.27.4; k6: 2.4.0; Docker Engine: 29.8.0
+Machine: Apple M5, 10 cores, 16 GB host, macOS 27.2.1 arm64
+Docker VM: 10 CPUs / 8 GB; k6 and service on the same machine
+Stack: Docker Compose — API, consumer, PostgreSQL, Redis, Kafka, ClickHouse
+
+Scenario: 1000 hot codes, cache warmed during warmup
+  warmup 100 rps / 1 min
+  hold   200 rps / 3 min
+  peak   500 rps / 1 min
+
+Redirect result (k6 summary)
+  requests: 72 002; average RPS: 240
+  p50: 657 µs; p95: 1.69 ms; p99: 2.48 ms
+  errors: 0 (0.00%); thresholds: PASS
+
+Per phase
+  phase    requests  p50      p95      p99
+  200 rps  36 001    0.735ms  1.663ms  2.043ms
+  500 rps  30 001    0.496ms  1.147ms  1.757ms
+
+Pipeline
+  producer buffer: 50000; batch/flush: 500/100ms
+  consumer batch/flush: 1000/1s
+  clicks produced: 72 003; dropped (buffer_full): 0
+  cache hits/misses: 71 002 / 1 002; consumer lag after drain: 0
+  ClickHouse insert errors: 0
+
+Stats (7 days, group=day, 20 rps / 1 min)
+  requests: 1 201
+  p50: 9.6 ms; p95: 13.9 ms; p99: 18.1 ms
+  errors: 0 (0.00%)
+
+Notes
+  Local measurement on one machine, not an SLA or network benchmark.
+  Consumer throughput was not re-measured in this run; no current
+  throughput number is claimed here.
