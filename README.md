@@ -1,11 +1,30 @@
 # ShortLink Analytics
 
-Сервис коротких ссылок с аналитикой кликов: Go API, PostgreSQL, Redis, Kafka и
-ClickHouse, метрики Prometheus и дашборд Grafana.
+Сервис коротких ссылок с аналитикой кликов в реальном времени. Go API,
+PostgreSQL, Redis, Kafka и ClickHouse в одном Docker Compose-стеке.
 
-![demo](docs/img/demo.gif)
+[![CI](https://github.com/vovkqw/shortlink-analytics/actions/workflows/ci.yml/badge.svg)](https://github.com/vovkqw/shortlink-analytics/actions/workflows/ci.yml)
+[![Go](https://img.shields.io/badge/Go-1.27.4-00ADD8?logo=go&logoColor=white)](https://go.dev/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
+![Демо: создание ссылки, редирект и статистика](docs/img/demo.gif)
+
+
+## Что внутри
+
+- **Быстрый редирект:** Redis cache-aside, `singleflight` и PostgreSQL как
+  источник истины.
+- **Асинхронная аналитика:** producer → Kafka → consumer → ClickHouse;
+  редирект не ждёт аналитическое хранилище.
+- **Надёжная доставка:** at-least-once, коммит офсетов после вставки,
+  дедупликация через Redis и `ReplacingMergeTree`.
+- **Наблюдаемость:** Prometheus, 7-панельный Grafana dashboard, алерты на
+  latency, drops, lag и ошибки ClickHouse.
+- **Проверяемость:** unit, integration на testcontainers, e2e и локальный k6
+  benchmark.
 
 ![Grafana dashboard](docs/img/dashboard.png)
+
 
 ## Стек
 
@@ -19,6 +38,32 @@ ClickHouse, метрики Prometheus и дашборд Grafana.
 | Наблюдаемость | Prometheus, Grafana, kafka-exporter |
 | Запуск | Docker Compose, distroless-образы |
 
+## Как работает
+
+```mermaid
+flowchart LR
+    U[Пользователь] --> API[Go API]
+    API --> PG[(PostgreSQL)]
+    API --> R[(Redis)]
+    API --> K[(Kafka)]
+    K --> C[Consumer]
+    C --> R
+    C --> CH[(ClickHouse)]
+    P[Prometheus] --> API
+    P --> C
+    G[Grafana] --> P
+```
+
+1. API валидирует URL, создаёт запись в PostgreSQL и инвалидирует
+   `link:{code}` в Redis.
+2. Редирект читает Redis; при промахе идёт в PostgreSQL, применяет
+   `singleflight` и возвращает `302` с `Cache-Control: no-store`.
+3. Producer кладёт `ClickEvent` в ограниченный буфер и отправляет его в Kafka.
+4. Consumer проверяет `event_id` в Redis, вставляет батч в ClickHouse и
+   коммитит офсеты только после успешной вставки.
+5. Stats API читает сырые клики или часовые агрегаты; Prometheus собирает
+   метрики, Grafana показывает состояние pipeline.
+
 ## Быстрый старт
 
 ```bash
@@ -31,12 +76,12 @@ make check
 `make up` собирает API и consumer, поднимает PostgreSQL, Redis, Kafka и
 ClickHouse, применяет миграции и ждёт healthcheck. API доступен на
 <http://localhost:8080>, метрики — на <http://localhost:9091/metrics>.
-Grafana и Prometheus поднимаются отдельно: `make observability`.
+Dashboard и Prometheus: `make observability`.
 
 ## API
 
-Базовый путь API — `/api/v1`; для него нужен заголовок `X-API-Key`.
-Редирект публичный.
+Базовый путь — `/api/v1`; для API нужен заголовок `X-API-Key`. Редирект
+публичный.
 
 | Метод | Путь | Назначение | Ответы |
 |---|---|---|---|
@@ -47,7 +92,7 @@ Grafana и Prometheus поднимаются отдельно: `make observabili
 Создание ссылки:
 
 ```bash
-# API key from the local .env
+# API key из локального .env
 export API_KEY="$(sed -n 's/^API_KEY=//p' .env)"
 
 curl -sS -X POST http://localhost:8080/api/v1/links \
@@ -56,21 +101,7 @@ curl -sS -X POST http://localhost:8080/api/v1/links \
   -d '{"url":"https://example.com"}'
 ```
 
-Служебные эндпоинты: `GET /healthz`, `GET /readyz` и `GET /metrics` на порту
-`9091`. `/readyz` проверяет PostgreSQL и Redis; Kafka и ClickHouse не входят
-в readiness, потому что редирект от них не зависит.
-
-## Как устроен pipeline
-
-1. API валидирует URL и код, создаёт строку в PostgreSQL и инвалидирует
-   `link:{code}` в Redis.
-2. Редирект читает ссылку из Redis; при промахе идёт в PostgreSQL, применяет
-   `singleflight` и возвращает `302` с `Cache-Control: no-store`.
-3. Producer кладёт `ClickEvent` в ограниченный буфер и отправляет его в Kafka.
-4. Consumer проверяет `event_id` в Redis, вставляет батч в ClickHouse и только
-   после успешной вставки коммитит офсеты.
-5. Статистика читает сырые клики или часовые агрегаты ClickHouse; Prometheus
-   собирает latency, cache, drops, insert errors и consumer lag.
+Служебные эндпоинты: `/healthz`, `/readyz`, `/metrics` на `9091`. Readiness проверяет PostgreSQL и Redis: редирект не зависит от Kafka/ClickHouse.
 
 ## Тесты
 
@@ -80,9 +111,7 @@ make test-integration     # testcontainers: PostgreSQL, Redis, Redpanda, ClickHo
 make e2e                  # smoke против запущенного compose-стека
 ```
 
-Unit-тесты покрывают HTTP-обработчики, кэш, продюсер, консьюмер и статистику.
-Integration-тесты проверяют реальные PostgreSQL, Redis и ClickHouse; e2e
-создаёт ссылку, проверяет редирект, статистику и consumer metrics.
+Unit-тесты покрывают HTTP, кэш, producer, consumer и статистику; integration работает с реальными хранилищами; e2e проверяет весь сценарий.
 
 ## Производительность
 
@@ -95,30 +124,26 @@ Integration-тесты проверяют реальные PostgreSQL, Redis и 
 | Redirect, 500 rps / 1 мин | 500 | 0,50 мс | 1,15 мс | 1,76 мс | 0% |
 | Stats, 20 rps / 1 мин, 7 дней | 20 | 9,6 мс | 13,9 мс | 18,1 мс | 0% |
 
-Воспроизвести: `make bench` (seed и короткий сценарий) или `make bench-full`
-(seed, redirect, 1M events и stats). Подробный вывод и оговорки — в
-[`bench/results.txt`](bench/results.txt).
-Поток кликов при пике 500 rps не терялся при `PRODUCER_BUFFER=50000`;
-проверять на другой машине нужно отдельно.
-
-## Документация
-
-- [`docs/SPEC.md`](docs/SPEC.md) — цель, API, данные, отказы и NFR.
-- [`docs/DECISIONS.md`](docs/DECISIONS.md) — ключевые архитектурные компромиссы.
+Воспроизвести: `make bench` или `make bench-full`. Подробный вывод и
+оговорки — в [`bench/results.txt`](bench/results.txt). На пике 500 rps
+`PRODUCER_BUFFER=50000`; потерь в `buffer_full` в текущем прогоне нет.
 
 ## Ограничения
 
 - Один инстанс API: rate limit и `singleflight` хранятся в памяти.
 - Kafka и ClickHouse не входят в readiness; при их отказе редирект работает,
-  но аналитика временно деградирует.
+  но аналитика деградирует.
 - `ReplacingMergeTree` схлопывает дубли не мгновенно; точные raw-запросы
-  используют `FINAL`, а агрегаты `clicks_hourly` могут кратковременно
-  завышаться при повторной доставке.
-- Прямое изменение `disabled`/`expires_at` в PostgreSQL в обход `SetDisabled`
-  может отдаваться из кэша до истечения TTL.
+  используют `FINAL`, а `clicks_hourly` может кратковременно завышаться.
+- Прямое изменение `disabled`/`expires_at` в PostgreSQL в обход
+  `SetDisabled` может отдаваться из кэша до истечения TTL.
 - Open redirect: API принимает произвольные http/https URL; для публичного
   продукта нужен allowlist доменов или страница предупреждения.
 - В локальном Compose нет TLS и production-хранилища секретов.
+
+## Документация
+
+API, данные, pipeline, отказы и NFR — в [`docs/SPEC.md`](docs/SPEC.md); ключевые компромиссы — в [`docs/DECISIONS.md`](docs/DECISIONS.md).
 
 ## Лицензия
 
